@@ -21,7 +21,7 @@ A web-based audio visualizer built for drum-cover videos, using React 19, Three.
   - **Circular** — mirrored spectrum ring that punches and glows on each kick, inner ring flashes on snare
   - **Particles** — 8 000-particle GPU system: kick bursts from the ring, snare sprays sparks, hats glint
 - **Global drum response** — camera push on kick, small shake on snare, background breathes with the kick
-- **Text overlay** — enter multiline text; first line renders bold and centered in the frame, subsequent lines appear below in a lighter weight (Playfair Display font)
+- **Caption** — a small, modern caption bar at the bottom of the video (Inter, frosted pill); each line you type becomes a section separated by “|”, e.g. `Artist – Song | Drum cover | @channel`. Rendered in screen space after the glow, so it never zooms, shakes or blooms, and stays crisp at 4K
 - **Color themes** — pick primary and secondary colors; all visualizers respond
 - **Sensitivity control** — global amplitude multiplier
 - **Keyframe timeline** — animate color and sensitivity over time with click-to-add keyframes and smooth interpolation
@@ -62,7 +62,7 @@ npm run preview # preview the production build locally
 1. **Drop your full song** (and optionally the drums-only bounce, same start point) — drop both at once and a file named like `*drums*` goes to the drums slot. You can also add the stem later from the Drums panel.
 2. **Select visualizers** in the sidebar (multiple can be active at once).
 3. **Adjust colors and sensitivity** to taste.
-4. **Add text** in the Text Overlay panel — first line is bold and centered, remaining lines appear below.
+4. **Add a caption** in the Caption panel — one section per line; they're joined on a single line at the bottom.
 5. **Add keyframes** on the timeline to animate parameters across the track.
 6. **Save a preset** to snapshot the current settings.
 7. **Export** via the button in the top-right — pick resolution and frame rate, render, download. Needs a WebCodecs browser (recent Chrome, Edge or Safari).

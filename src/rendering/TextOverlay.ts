@@ -1,106 +1,121 @@
 import * as THREE from 'three'
 
-const TEX_W = 2048
-const TEX_H = 1152  // 16:9
+// Caption bar: every line of the overlay text joined on one line at the bottom
+// of the frame, separated by "|". Drawn in screen space (its own scene and
+// orthographic camera) after the glow pass, so it never zooms, shakes or blooms,
+// and the texture matches the output resolution so it stays crisp at 4K.
 
-// Plane fills the full visible screen at z=1 (camera at z=10, FOV 60, dist=9)
-// Visible height: 2*tan(30°)*9 ≈ 10.39  width: ×(16/9) ≈ 18.5
-const PLANE_W = 18.5
-const PLANE_H = 10.4
-
-const FONT_PRIMARY   = 'bold 96px "Playfair Display", Georgia, serif'
-const FONT_SECONDARY = '400 72px "Playfair Display", Georgia, serif'
-const LINE_SPACING   = 100   // px between secondary lines
-const FIRST_TO_SECOND_GAP = 110  // px from first-line baseline to second-line baseline
+const FONT_FAMILY = '"Inter", "Helvetica Neue", Arial, sans-serif'
+const FONT_WEIGHT = 500
+const SIZE = 0.024          // font size as a fraction of frame height
+const BOTTOM = 0.05         // gap below the pill, fraction of frame height
+const SEP = '|'
 
 export class TextOverlay {
-  private offscreen: HTMLCanvasElement
-  private ctx: CanvasRenderingContext2D
-  private texture: THREE.CanvasTexture | null = null
-  private plane: THREE.Mesh | null = null
-  private currentText = ''
+  readonly scene = new THREE.Scene()
+  readonly camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1)
+  private canvas = document.createElement('canvas')
+  private ctx = this.canvas.getContext('2d')!
+  private texture = new THREE.CanvasTexture(this.canvas)
+  private mesh: THREE.Mesh
+  private text = ''
+  private width = 1920
+  private height = 1080
   private pending: Promise<void> = Promise.resolve()
 
   constructor() {
-    this.offscreen = document.createElement('canvas')
-    this.offscreen.width  = TEX_W
-    this.offscreen.height = TEX_H
-    this.ctx = this.offscreen.getContext('2d')!
+    this.texture.colorSpace = THREE.SRGBColorSpace
+    this.texture.minFilter = THREE.LinearFilter
+    this.texture.generateMipmaps = false
+    const mat = new THREE.MeshBasicMaterial({ map: this.texture, transparent: true, depthTest: false, depthWrite: false })
+    this.mesh = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), mat)
+    this.scene.add(this.mesh)
   }
 
-  init(scene: THREE.Scene): void {
-    this.texture = new THREE.CanvasTexture(this.offscreen)
-    // Default flipY = true: canvas y=0 (top) → UV y=1 → top of plane → top of screen ✓
-
-    const geo = new THREE.PlaneGeometry(PLANE_W, PLANE_H)
-    const mat = new THREE.MeshBasicMaterial({
-      map: this.texture,
-      transparent: true,
-      depthWrite: false,
-      side: THREE.FrontSide,  // front face faces +Z = toward camera at z=10
-    })
-
-    this.plane = new THREE.Mesh(geo, mat)
-    this.plane.position.set(0, 0, 1)
-    scene.add(this.plane)
+  get visible(): boolean {
+    return this.text.trim() !== ''
   }
 
   setText(text: string): Promise<void> {
-    if (text === this.currentText) return this.pending
-    this.currentText = text
-    this.pending = this.render()
+    if (text === this.text) return this.pending
+    this.text = text
+    this.pending = this.draw()
     return this.pending
   }
 
-  private async render(): Promise<void> {
-    try { await document.fonts.load(FONT_PRIMARY) } catch { /* fallback to serif */ }
-
-    const ctx = this.ctx
-    const cx  = TEX_W / 2
-    const cy  = TEX_H / 2
-
-    ctx.clearRect(0, 0, TEX_W, TEX_H)
-
-    const lines = this.currentText.split('\n').map(l => l.trim())
-    const nonEmpty = lines.filter(l => l !== '')
-    if (nonEmpty.length === 0) {
-      if (this.texture) this.texture.needsUpdate = true
-      return
-    }
-
-    ctx.textAlign    = 'center'
-    ctx.textBaseline = 'middle'
-    ctx.shadowColor  = 'rgba(0,0,0,0.9)'
-    ctx.shadowBlur   = 20
-    ctx.shadowOffsetX = 0
-    ctx.shadowOffsetY = 3
-
-    // First line — bold, at canvas center → renders at screen center
-    ctx.font      = FONT_PRIMARY
-    ctx.fillStyle = '#ffffff'
-    ctx.fillText(nonEmpty[0]!, cx, cy)
-
-    // Remaining lines — below first line (larger canvas y = lower on screen with flipY=true)
-    if (nonEmpty.length > 1) {
-      ctx.font      = FONT_SECONDARY
-      ctx.fillStyle = 'rgba(255,255,255,0.88)'
-      for (let i = 1; i < nonEmpty.length; i++) {
-        const y = cy + FIRST_TO_SECOND_GAP + (i - 1) * LINE_SPACING
-        ctx.fillText(nonEmpty[i]!, cx, y)
-      }
-    }
-
-    if (this.texture) this.texture.needsUpdate = true
+  /** Drawing-buffer size in pixels. */
+  setSize(width: number, height: number): void {
+    const w = Math.max(1, Math.round(width)), h = Math.max(1, Math.round(height))
+    if (w === this.width && h === this.height) return
+    this.width = w
+    this.height = h
+    // Free the GPU copy so it is re-allocated at the new size on next upload
+    this.texture.dispose()
+    this.pending = this.draw()
   }
 
-  dispose(scene: THREE.Scene): void {
-    if (this.plane) {
-      scene.remove(this.plane)
-      this.plane.geometry.dispose()
-      ;(this.plane.material as THREE.Material).dispose()
-      this.plane = null
+  private async draw(): Promise<void> {
+    const fontPx = Math.round(this.height * SIZE)
+    const font = `${FONT_WEIGHT} ${fontPx}px ${FONT_FAMILY}`
+    try { await document.fonts.load(font) } catch { /* fall back to system sans */ }
+
+    const { canvas, ctx } = this
+    canvas.width = this.width
+    canvas.height = this.height
+    ctx.clearRect(0, 0, canvas.width, canvas.height)
+
+    const parts = this.text.split('\n').map((l) => l.trim()).filter(Boolean)
+    if (parts.length > 0) {
+      ctx.font = font
+      ctx.textBaseline = 'middle'
+      // Canvas letterSpacing is supported in Chromium and Safari 17+; ignored elsewhere
+      ;(ctx as CanvasRenderingContext2D & { letterSpacing?: string }).letterSpacing = `${(fontPx * 0.06).toFixed(1)}px`
+
+      const gap = fontPx * 0.95                      // space either side of each "|"
+      const sepW = ctx.measureText(SEP).width
+      const widths = parts.map((p) => ctx.measureText(p).width)
+      const textW = widths.reduce((a, b) => a + b, 0) + (parts.length - 1) * (sepW + gap * 2)
+
+      // Frosted pill behind the line
+      const padX = fontPx * 1.25, padY = fontPx * 0.75
+      const pillW = Math.min(canvas.width * 0.94, textW + padX * 2)
+      const pillH = fontPx + padY * 2
+      const cx = canvas.width / 2
+      const cy = canvas.height * (1 - BOTTOM) - pillH / 2
+      const x0 = cx - pillW / 2
+      ctx.fillStyle = 'rgba(8, 8, 12, 0.5)'
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)'
+      ctx.lineWidth = Math.max(1, this.height / 1080)
+      ctx.beginPath()
+      ctx.roundRect(x0, cy - pillH / 2, pillW, pillH, pillH / 2)
+      ctx.fill()
+      ctx.stroke()
+
+      // Text, with dimmer separators; shrink to fit if it's very long
+      const scale = Math.min(1, (pillW - padX * 2) / textW)
+      ctx.save()
+      ctx.translate(cx - (textW * scale) / 2, cy)
+      ctx.scale(scale, scale)
+      let x = 0
+      parts.forEach((p, i) => {
+        if (i > 0) {
+          x += gap
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.35)'
+          ctx.fillText(SEP, x, 0)
+          x += sepW + gap
+        }
+        ctx.fillStyle = i === 0 ? 'rgba(255, 255, 255, 0.96)' : 'rgba(255, 255, 255, 0.78)'
+        ctx.fillText(p, x, 0)
+        x += widths[i]!
+      })
+      ctx.restore()
     }
-    this.texture?.dispose()
-    this.texture = null
+    this.texture.needsUpdate = true
+  }
+
+  dispose(): void {
+    this.mesh.geometry.dispose()
+    ;(this.mesh.material as THREE.Material).dispose()
+    this.texture.dispose()
   }
 }

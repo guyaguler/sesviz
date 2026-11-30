@@ -27,7 +27,8 @@ export class Renderer {
   private camera: THREE.PerspectiveCamera
   private rafId: number | null = null
   private visualizers = new Map<VizName, BaseVisualizer>()
-  private textOverlay: TextOverlay | null = null
+  private caption = new TextOverlay()
+  private captionPass: RenderPass
   private bg = new THREE.Color()
   private accent = new THREE.Color()
   private shake = { x: 0, y: 0 }
@@ -60,6 +61,10 @@ export class Renderer {
     this.composer.addPass(new RenderPass(this.scene, this.camera))
     this.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 1, 0.18, 0.3)
     this.composer.addPass(this.bloom)
+    // Caption drawn after the glow, in screen space, so it stays sharp and still
+    this.captionPass = new RenderPass(this.caption.scene, this.caption.camera)
+    this.captionPass.clear = false
+    this.composer.addPass(this.captionPass)
     this.composer.addPass(new OutputPass())
 
     this.resize(canvas.clientWidth || canvas.width, canvas.clientHeight || canvas.height)
@@ -111,11 +116,18 @@ export class Renderer {
   }
 
   private draw(): void {
+    const caption = this.caption.visible
     if (this.glow > 0) {
       this.bloom.strength = this.glow
+      this.captionPass.enabled = caption
       this.composer.render()
     } else {
       this.renderer.render(this.scene, this.camera)
+      if (caption) {
+        this.renderer.autoClear = false
+        this.renderer.render(this.caption.scene, this.caption.camera)
+        this.renderer.autoClear = true
+      }
     }
   }
 
@@ -148,29 +160,19 @@ export class Renderer {
     this.composer.setSize(width, height)
     this.pixelSize = { w: Math.round(width * pr), h: Math.round(height * pr) }
     for (const viz of this.visualizers.values()) viz.resize?.(this.pixelSize.w, this.pixelSize.h)
+    this.caption.setSize(this.pixelSize.w, this.pixelSize.h)
   }
 
   /** Resolves once the text texture has been drawn (fonts loaded). */
   setOverlayText(text: string): Promise<void> {
-    if (!text.trim()) {
-      if (this.textOverlay) {
-        this.textOverlay.dispose(this.scene)
-        this.textOverlay = null
-      }
-      return Promise.resolve()
-    }
-    if (!this.textOverlay) {
-      this.textOverlay = new TextOverlay()
-      this.textOverlay.init(this.scene)
-    }
-    return this.textOverlay.setText(text)
+    return this.caption.setText(text)
   }
 
   dispose(): void {
     this.stop()
     for (const viz of this.visualizers.values()) viz.dispose(this.scene)
     this.visualizers.clear()
-    this.textOverlay?.dispose(this.scene)
+    this.caption.dispose()
     this.composer.dispose()
     this.bloom.dispose()
     this.renderer.dispose()
