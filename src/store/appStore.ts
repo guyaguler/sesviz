@@ -88,6 +88,14 @@ function savePresets(presets: Preset[]): void {
   localStorage.setItem('sesviz-presets', JSON.stringify(presets))
 }
 
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+
+/** Starting caption: placeholder title, "Drum Cover", today's date (e.g. 29 Nov 2026), name. */
+function defaultCaption(now = new Date()): string {
+  const date = `${now.getDate()} ${MONTHS[now.getMonth()]} ${now.getFullYear()}`
+  return ['Artist - Song', 'Drum Cover', date, 'Barış Güyagüler'].join('\n')
+}
+
 export const useAppStore = create<AppState>((set) => ({
   fileName: null,
   analysis: null,
@@ -100,7 +108,7 @@ export const useAppStore = create<AppState>((set) => ({
   gradient: 'rainbow',
   glow: 0.9,
   activeVizList: ['terrain'],
-  overlayText: '',
+  overlayText: defaultCaption(),
   keyframeTracks: emptyTracks(),
   presets: loadPresets(),
 
