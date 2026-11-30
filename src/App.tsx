@@ -6,7 +6,9 @@ import { PlaybackBar } from './components/controls/PlaybackBar'
 import { VizSelector } from './components/sidebar/VizSelector'
 import { ColorThemePanel } from './components/sidebar/ColorThemePanel'
 import { SensitivityControls } from './components/sidebar/SensitivityControls'
-import { BpmDisplay } from './components/sidebar/BpmDisplay'
+import { DrumPanel } from './components/sidebar/DrumPanel'
+import { FeatureExtractor } from './audio/FeatureExtractor'
+import { analyzeSession } from './audio/session'
 import { PresetList } from './components/presets/PresetList'
 import { TextOverlayPanel } from './components/sidebar/TextOverlayPanel'
 import { Timeline } from './components/timeline/Timeline'
@@ -20,14 +22,16 @@ type LoadState = 'idle' | 'loading' | 'error'
 
 export default function App() {
   const [engine] = useState(() => new AudioEngine())
-  const [bpm, setBpm] = useState(120)
+  const [extractor, setExtractor] = useState<FeatureExtractor | null>(null)
+  const [progress, setProgress] = useState<{ label: string; value: number | null }>({ label: '', value: null })
+  const [reanalysis, setReanalysis] = useState<number | null>(null)
   const [showExport, setShowExport] = useState(false)
   const [loadState, setLoadState] = useState<LoadState>('idle')
   const [loadError, setLoadError] = useState<string | null>(null)
   const vizRef = useRef<VisualizerCanvasHandle>(null)
 
   const {
-    fileName, setFile,
+    fileName, setFile, setAnalysis,
     primaryColor, secondaryColor, sensitivity,
     activeVizList, toggleViz,
     overlayText,
@@ -55,16 +59,22 @@ export default function App() {
 
   const getParams = useCallback((): VisualizerParams => {
     const { primaryColor, secondaryColor, sensitivity, keyframeTracks, engine } = liveRef.current
-    return resolveParams(keyframeTracks, engine.currentTime, { primaryColor, secondaryColor, sensitivity })
+    return resolveParams(keyframeTracks, engine.visualTime, { primaryColor, secondaryColor, sensitivity })
   }, [])
 
-  const handleLoad = useCallback(async (file: File) => {
+  const handleLoad = useCallback(async (file: File, drums: File | null) => {
     setLoadState('loading')
     setLoadError(null)
     try {
       engine.stop()
-      await engine.load(file)
+      setProgress({ label: 'Decoding audio…', value: null })
+      const mix = await engine.load(file)
+      setProgress({ label: drums ? 'Analyzing your drums…' : 'Analyzing drums in the mix…', value: 0 })
+      const { analysis, summary } = await analyzeSession(engine, mix, drums, (p) =>
+        setProgress((s) => ({ ...s, value: p })))
+      setExtractor(new FeatureExtractor(mix, analysis))
       setFile(file.name, engine.duration)
+      setAnalysis(summary)
       await engine.play()
       useAppStore.getState().setPlaying(true)
       setLoadState('idle')
@@ -73,11 +83,31 @@ export default function App() {
       setLoadError(msg)
       setLoadState('error')
     }
-  }, [engine, setFile])
+  }, [engine, setFile, setAnalysis])
+
+  // Add or replace the drums stem after the song is loaded
+  const handleDrumsFile = useCallback(async (drums: File) => {
+    const mix = engine.audioBuffer
+    if (!mix || !extractor) return
+    setReanalysis(0)
+    try {
+      const { analysis, summary } = await analyzeSession(engine, mix, drums, setReanalysis)
+      extractor.setAnalysis(analysis)
+      setAnalysis(summary)
+    } catch (err) {
+      alert(err instanceof Error ? err.message : 'Failed to load drums stem')
+    } finally {
+      setReanalysis(null)
+    }
+  }, [engine, extractor, setAnalysis])
+
+  const getLastFrame = useCallback(() => vizRef.current?.getLastFrame() ?? null, [])
 
   const handleNewFile = useCallback(() => {
     engine.stop()
+    setExtractor(null)
     useAppStore.setState({
+      analysis: null,
       fileName: null,
       isPlaying: false,
       currentTime: 0,
@@ -87,7 +117,7 @@ export default function App() {
     setLoadError(null)
   }, [engine])
 
-  const isLoaded = !!fileName && loadState !== 'loading'
+  const isLoaded = !!fileName && !!extractor && loadState !== 'loading'
 
   return (
     <div className="flex flex-col w-screen h-screen bg-zinc-950 text-white overflow-hidden">
@@ -129,7 +159,12 @@ export default function App() {
             {loadState === 'loading' && (
               <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-zinc-950 z-10">
                 <div className="w-8 h-8 rounded-full border-2 border-cyan-500 border-t-transparent animate-spin" />
-                <p className="text-zinc-400 text-sm">Decoding audio…</p>
+                <p className="text-zinc-400 text-sm">{progress.label}</p>
+                {progress.value !== null && (
+                  <div className="w-48 h-1 bg-zinc-800 rounded-full overflow-hidden">
+                    <div className="h-full bg-cyan-500" style={{ width: `${progress.value * 100}%` }} />
+                  </div>
+                )}
               </div>
             )}
 
@@ -146,14 +181,14 @@ export default function App() {
               </div>
             )}
 
-            {isLoaded ? (
+            {isLoaded && extractor ? (
               <VisualizerCanvas
                 ref={vizRef}
                 engine={engine}
+                extractor={extractor}
                 activeVizList={activeVizList}
                 overlayText={overlayText}
                 getParams={getParams}
-                onBpm={setBpm}
               />
             ) : loadState === 'idle' ? (
               <AudioDropzone onLoad={handleLoad} />
@@ -166,7 +201,7 @@ export default function App() {
         {/* Sidebar */}
         {isLoaded && (
           <aside className="w-60 flex-shrink-0 border-l border-zinc-800 bg-zinc-900 flex flex-col gap-5 p-5 overflow-y-auto">
-            <BpmDisplay bpm={bpm} />
+            <DrumPanel getLastFrame={getLastFrame} onDrumsFile={handleDrumsFile} busy={reanalysis} />
             <hr className="border-zinc-800" />
             <VizSelector activeList={activeVizList} onToggle={toggleViz} />
             <hr className="border-zinc-800" />
@@ -183,10 +218,10 @@ export default function App() {
 
       {isLoaded && <PlaybackBar engine={engine} />}
 
-      {showExport && (
+      {showExport && extractor && (
         <ExportDialog
           engine={engine}
-          vizRef={vizRef}
+          analysis={extractor.analysis}
           onClose={() => setShowExport(false)}
         />
       )}

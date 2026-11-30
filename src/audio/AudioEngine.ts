@@ -8,7 +8,6 @@ export class AudioEngine {
   readonly context: AudioContext
   private source: AudioBufferSourceNode | null = null
   private buffer: AudioBuffer | null = null
-  readonly analyser: AnalyserNode
   private gain: GainNode
   private startTime = 0
   private startOffset = 0
@@ -16,11 +15,7 @@ export class AudioEngine {
 
   constructor() {
     this.context = new AudioContextCtor()
-    this.analyser = this.context.createAnalyser()
-    this.analyser.fftSize = 2048
-    this.analyser.smoothingTimeConstant = 0.8
     this.gain = this.context.createGain()
-    this.analyser.connect(this.gain)
     this.gain.connect(this.context.destination)
   }
 
@@ -32,6 +27,21 @@ export class AudioEngine {
     return Math.min(this.startOffset + (this.context.currentTime - this.startTime), this.buffer.duration)
   }
 
+  /**
+   * Time of the audio actually reaching the speakers right now. context.currentTime
+   * runs ahead of the output by the device latency (large on Bluetooth), so the
+   * visuals use this to stay locked to what you hear.
+   */
+  get visualTime(): number {
+    if (!this._isPlaying) return this.currentTime
+    const latency = (this.context.outputLatency || 0) + (this.context.baseLatency || 0)
+    return Math.max(this.startOffset, this.currentTime - latency)
+  }
+
+  get audioBuffer(): AudioBuffer | null {
+    return this.buffer
+  }
+
   get duration(): number {
     return this.buffer?.duration ?? 0
   }
@@ -40,11 +50,16 @@ export class AudioEngine {
     return SUPPORTED_TYPES.includes(file.type) || /\.(mp3|wav|aif|aiff|flac|m4a)$/i.test(file.name)
   }
 
-  async load(file: File): Promise<void> {
-    this.stop()
+  async decode(file: File): Promise<AudioBuffer> {
     const arrayBuffer = await file.arrayBuffer()
-    this.buffer = await this.context.decodeAudioData(arrayBuffer)
+    return this.context.decodeAudioData(arrayBuffer)
+  }
+
+  async load(file: File): Promise<AudioBuffer> {
+    this.stop()
+    this.buffer = await this.decode(file)
     this.startOffset = 0
+    return this.buffer
   }
 
   async play(): Promise<void> {
@@ -54,7 +69,7 @@ export class AudioEngine {
     await this.context.resume()
     this.source = this.context.createBufferSource()
     this.source.buffer = this.buffer
-    this.source.connect(this.analyser)
+    this.source.connect(this.gain)
     this.source.onended = () => {
       if (this._isPlaying) this._isPlaying = false
     }
@@ -87,13 +102,6 @@ export class AudioEngine {
     }
     this.startOffset = Math.max(0, Math.min(time, this.duration))
     if (wasPlaying) this.play()
-  }
-
-  // Returns a MediaStream of the audio output — used by ExportEngine to capture audio
-  createAudioExportStream(): MediaStream {
-    const dest = this.context.createMediaStreamDestination()
-    this.gain.connect(dest)
-    return dest.stream
   }
 
   dispose(): void {

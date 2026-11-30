@@ -14,8 +14,20 @@ export interface Preset {
   keyframeTracks: KeyframeTracks
 }
 
+export interface AnalysisSummary {
+  source: 'drums' | 'mix'
+  drumsFileName: string | null
+  bpm: number
+  kicks: number
+  snares: number
+  hats: number
+  /** Set when the drums stem and song lengths differ noticeably. */
+  warning: string | null
+}
+
 interface AppState {
   fileName: string | null
+  analysis: AnalysisSummary | null
   isPlaying: boolean
   currentTime: number
   duration: number
@@ -28,6 +40,7 @@ interface AppState {
   presets: Preset[]
 
   setFile: (name: string, duration: number) => void
+  setAnalysis: (a: AnalysisSummary | null) => void
   setPlaying: (playing: boolean) => void
   setCurrentTime: (t: number) => void
   setDuration: (d: number) => void
@@ -70,18 +83,20 @@ function savePresets(presets: Preset[]): void {
 
 export const useAppStore = create<AppState>((set) => ({
   fileName: null,
+  analysis: null,
   isPlaying: false,
   currentTime: 0,
   duration: 0,
   primaryColor: '#00d4ff',
   secondaryColor: '#ff006e',
   sensitivity: 1.5,
-  activeVizList: ['spectrum'],
+  activeVizList: ['circular', 'particles'],
   overlayText: '',
   keyframeTracks: emptyTracks(),
   presets: loadPresets(),
 
   setFile: (name, duration) => set({ fileName: name, duration, currentTime: 0, isPlaying: false, keyframeTracks: emptyTracks() }),
+  setAnalysis: (analysis) => set({ analysis }),
   setPlaying: (isPlaying) => set({ isPlaying }),
   setCurrentTime: (currentTime) => set({ currentTime }),
   setDuration: (duration) => set({ duration }),

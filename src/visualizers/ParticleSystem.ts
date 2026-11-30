@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import type { AudioFrame } from '../audio/types'
 import { BaseVisualizer, type VisualizerParams } from './BaseVisualizer'
+import { createRng } from '../utils/random'
 
 const MAX_PARTICLES = 8000
 const LIFETIME = 2.5
@@ -12,13 +13,14 @@ const vertexShader = /* glsl */`
   attribute float age;
   attribute float maxAge;
   attribute float size;
+  uniform float uPxScale;
   varying float vAlpha;
   void main() {
     float life = age / maxAge;
     // Fade in quickly, hold, then fade out
     vAlpha = life < 0.1 ? life / 0.1 : 1.0 - smoothstep(0.5, 1.0, life);
     vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
-    gl_PointSize = size * (400.0 / -mvPosition.z) * (1.0 - life * 0.4);
+    gl_PointSize = size * uPxScale * (400.0 / -mvPosition.z) * (1.0 - life * 0.4);
     gl_Position = projectionMatrix * mvPosition;
   }
 `
@@ -52,7 +54,6 @@ export class ParticleSystem extends BaseVisualizer {
   private ages = new Float32Array(MAX_PARTICLES)
   private maxAges = new Float32Array(MAX_PARTICLES)
   private sizes = new Float32Array(MAX_PARTICLES)
-  private lastTime = 0
   private nextFreeIdx = 0  // round-robin cursor for fast free slot lookup
 
   init(scene: THREE.Scene): void {
@@ -72,6 +73,7 @@ export class ParticleSystem extends BaseVisualizer {
       uniforms: {
         uColor:  { value: new THREE.Color() },
         uColorB: { value: new THREE.Color() },
+        uPxScale: { value: 1 },
       },
       transparent: true,
       depthWrite: false,
@@ -79,63 +81,88 @@ export class ParticleSystem extends BaseVisualizer {
     })
 
     this.points = new THREE.Points(geo, mat)
+    // Particles fly everywhere; a stale bounding sphere would cull the whole cloud
+    this.points.frustumCulled = false
     scene.add(this.points)
   }
 
-  private emit(count: number, frame: AudioFrame, params: VisualizerParams, burst: boolean): void {
+  private rng = createRng()
+
+  /**
+   * kind: 'ambient' drifts anywhere; 'kick' bursts outward from a ring around the
+   * centre; 'snare' sprays fast sparks across the frame; 'hat' adds small glints.
+   */
+  private emit(count: number, kind: 'ambient' | 'kick' | 'snare' | 'hat', strength: number, params: VisualizerParams): void {
+    const rnd = this.rng
     for (let j = 0; j < count; j++) {
       const i = this.nextFreeIdx % MAX_PARTICLES
       this.nextFreeIdx++
       const p = this.particles[i]!
-
-      const angle = Math.random() * Math.PI * 2
-      const speed = burst
-        ? 3.0 + Math.random() * 9 * frame.amplitude * params.sensitivity
-        : 0.6 + Math.random() * 2.5 * params.sensitivity
-
-      p.x = (Math.random() * 2 - 1) * SPAWN_HALF_W
-      p.y = (Math.random() * 2 - 1) * SPAWN_HALF_H
-      p.z = (Math.random() - 0.5) * 2
-      p.vx = Math.cos(angle) * speed
-      p.vy = Math.sin(angle) * speed
-      p.vz = (Math.random() - 0.5) * speed * 0.3
+      const angle = rnd() * Math.PI * 2
+      let speed: number
+      if (kind === 'kick') {
+        const r = 2.4 + rnd() * 0.6
+        p.x = Math.cos(angle) * r
+        p.y = Math.sin(angle) * r
+        speed = (2.5 + rnd() * 6 * strength) * params.sensitivity
+        p.size = 0.35 + rnd() * 0.5 * strength
+        p.maxAge = LIFETIME * (0.35 + rnd() * 0.5)
+      } else if (kind === 'snare') {
+        p.x = (rnd() * 2 - 1) * SPAWN_HALF_W * 0.6
+        p.y = (rnd() * 2 - 1) * SPAWN_HALF_H * 0.6
+        speed = (4 + rnd() * 8 * strength) * params.sensitivity
+        p.size = 0.15 + rnd() * 0.3
+        p.maxAge = LIFETIME * (0.2 + rnd() * 0.35)
+      } else if (kind === 'hat') {
+        p.x = (rnd() * 2 - 1) * SPAWN_HALF_W
+        p.y = (rnd() * 2 - 1) * SPAWN_HALF_H
+        speed = 0.5 + rnd()
+        p.size = 0.08 + rnd() * 0.12
+        p.maxAge = LIFETIME * (0.1 + rnd() * 0.15)
+      } else {
+        p.x = (rnd() * 2 - 1) * SPAWN_HALF_W
+        p.y = (rnd() * 2 - 1) * SPAWN_HALF_H
+        speed = 0.3 + rnd() * 1.2 * params.sensitivity
+        p.size = 0.08 + rnd() * 0.2
+        p.maxAge = LIFETIME * (0.6 + rnd() * 0.8)
+      }
+      // Bursts fly outward from the centre
+      const outAngle = kind === 'kick' || kind === 'snare' ? Math.atan2(p.y, p.x) + (rnd() - 0.5) * 0.6 : angle
+      p.z = (rnd() - 0.5) * 2
+      p.vx = Math.cos(outAngle) * speed
+      p.vy = Math.sin(outAngle) * speed
+      p.vz = (rnd() - 0.5) * speed * 0.3
       p.age = 0
-      p.maxAge = LIFETIME * (0.5 + Math.random() * 0.8)
-      p.size = burst
-        ? 0.3 + Math.random() * 0.6 + frame.bass * 0.4
-        : 0.1 + Math.random() * 0.25
       p.active = true
     }
   }
 
   update(frame: AudioFrame, params: VisualizerParams): void {
     if (!this.points) return
-    const dt = this.lastTime === 0 ? 0.016 : Math.min(frame.time - this.lastTime, 0.1)
-    this.lastTime = frame.time
+    const dt = Math.min(frame.dt, 0.1)
+    const rnd = this.rng
 
     const mat = this.points.material as THREE.ShaderMaterial
     mat.uniforms['uColor']!.value.set(params.primaryColor)
     mat.uniforms['uColorB']!.value.set(params.secondaryColor)
 
-    // Burst on transient
-    if (frame.transient) {
-      this.emit(Math.floor(120 + frame.bass * 250), frame, params, true)
-    }
+    if (frame.kickHit > 0)  this.emit(Math.floor(80 + 220 * frame.kickHit), 'kick', frame.kickHit, params)
+    if (frame.snareHit > 0) this.emit(Math.floor(60 + 160 * frame.snareHit), 'snare', frame.snareHit, params)
+    if (frame.hatHit > 0)   this.emit(Math.floor(6 + 20 * frame.hatHit), 'hat', frame.hatHit, params)
 
     // Continuous ambient emission — always visible even in quiet passages
-    const ambientCount = Math.floor((frame.amplitude * params.sensitivity * 50 + 10) * dt * 60)
-    if (ambientCount > 0) this.emit(ambientCount, frame, params, false)
+    const ambientCount = Math.floor((frame.amplitude * params.sensitivity * 40 + 8) * dt * 60)
+    if (ambientCount > 0) this.emit(ambientCount, 'ambient', 0, params)
 
-    // Per-frame audio energy boost applied to all active particles
-    const energyKick = (frame.bass * 1.5 + frame.treble * 0.5) * frame.amplitude * params.sensitivity
+    // Kick and snare give every live particle a push
+    const energyKick = (frame.kick * 1.2 + frame.snare * 0.8) * params.sensitivity
+    const drag = Math.exp(-dt * 1.2)
 
-    // Update all particles
     for (let i = 0; i < MAX_PARTICLES; i++) {
       const p = this.particles[i]!
       if (!p.active) {
-        // Park inactive particles off-screen so they don't draw
         this.positions[i * 3]     = 0
-        this.positions[i * 3 + 1] = -1000
+        this.positions[i * 3 + 1] = 0
         this.positions[i * 3 + 2] = 0
         this.ages[i]    = 1
         this.maxAges[i] = 1
@@ -146,13 +173,11 @@ export class ParticleSystem extends BaseVisualizer {
       p.age += dt
       if (p.age >= p.maxAge) { p.active = false; continue }
 
-      // Audio-reactive random kick — no gravity sink, free drift
-      p.vx += (energyKick * (Math.random() - 0.5) * 4 + frame.mid * 0.8 * (Math.random() - 0.5)) * dt
-      p.vy += (energyKick * (Math.random() - 0.5) * 4 + frame.bass * 0.8 * (Math.random() - 0.5)) * dt
+      p.vx += energyKick * (rnd() - 0.5) * 4 * dt
+      p.vy += energyKick * (rnd() - 0.5) * 4 * dt
       p.vz += (-p.z * 0.03) * dt
-      // Low damping — particles retain momentum much longer
-      p.vx *= 0.995
-      p.vy *= 0.995
+      p.vx *= drag
+      p.vy *= drag
       p.x += p.vx * dt
       p.y += p.vy * dt
       p.z += p.vz * dt
@@ -172,6 +197,12 @@ export class ParticleSystem extends BaseVisualizer {
     ;(geo.getAttribute('size')     as THREE.BufferAttribute).needsUpdate = true
   }
 
+  resize(_width: number, height: number): void {
+    // Point sizes are in pixels; keep them proportional to the frame height
+    const mat = this.points?.material as THREE.ShaderMaterial | undefined
+    if (mat) mat.uniforms['uPxScale']!.value = height / 1080
+  }
+
   dispose(scene: THREE.Scene): void {
     if (this.points) {
       scene.remove(this.points)
@@ -180,7 +211,7 @@ export class ParticleSystem extends BaseVisualizer {
       this.points = null
     }
     this.particles = []
-    this.lastTime = 0
+    this.rng = createRng()
     this.nextFreeIdx = 0
   }
 }

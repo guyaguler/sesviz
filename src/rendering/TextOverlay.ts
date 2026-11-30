@@ -19,6 +19,7 @@ export class TextOverlay {
   private texture: THREE.CanvasTexture | null = null
   private plane: THREE.Mesh | null = null
   private currentText = ''
+  private pending: Promise<void> = Promise.resolve()
 
   constructor() {
     this.offscreen = document.createElement('canvas')
@@ -44,10 +45,11 @@ export class TextOverlay {
     scene.add(this.plane)
   }
 
-  setText(text: string): void {
-    if (text === this.currentText) return
+  setText(text: string): Promise<void> {
+    if (text === this.currentText) return this.pending
     this.currentText = text
-    this.render()
+    this.pending = this.render()
+    return this.pending
   }
 
   private async render(): Promise<void> {

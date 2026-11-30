@@ -1,77 +1,78 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react'
 import { Renderer } from '../../rendering/Renderer'
-import { AudioAnalyser } from '../../audio/AudioAnalyser'
-import { BpmTracker } from '../../audio/BpmTracker'
 import type { VizName } from '../../visualizers/index'
 import type { AudioEngine } from '../../audio/AudioEngine'
+import type { FeatureExtractor } from '../../audio/FeatureExtractor'
+import type { AudioFrame } from '../../audio/types'
 import type { VisualizerParams } from '../../visualizers/BaseVisualizer'
 
 interface Props {
   engine: AudioEngine
+  extractor: FeatureExtractor
   activeVizList: VizName[]
   overlayText: string
   getParams: () => VisualizerParams
-  onBpm: (bpm: number) => void
 }
 
 export interface VisualizerCanvasHandle {
   getCanvas: () => HTMLCanvasElement | null
+  getLastFrame: () => AudioFrame | null
 }
 
 export const VisualizerCanvas = forwardRef<VisualizerCanvasHandle, Props>(
-  function VisualizerCanvas({ engine, activeVizList, overlayText, getParams, onBpm }, ref) {
+  function VisualizerCanvas({ engine, extractor, activeVizList, overlayText, getParams }, ref) {
     const canvasRef = useRef<HTMLCanvasElement>(null)
+    const boxRef = useRef<HTMLDivElement>(null)
     const rendererRef = useRef<Renderer | null>(null)
 
     useImperativeHandle(ref, () => ({
       getCanvas: () => canvasRef.current,
+      getLastFrame: () => rendererRef.current?.lastFrame ?? null,
     }))
 
-    // Initialise renderer once per engine instance
+    // Initialise renderer once per engine / extractor
     useEffect(() => {
       const canvas = canvasRef.current
-      if (!canvas) return
+      const box = boxRef.current
+      if (!canvas || !box) return
 
       const renderer = new Renderer(canvas)
-      const analyser = new AudioAnalyser(engine)
-      const bpmTracker = new BpmTracker()
-      bpmTracker.start(engine.context, engine.analyser)
-
-      renderer.setAnalyser(analyser)
-      renderer.start(getParams)
+      renderer.setVisualizers(activeVizList)
+      renderer.setOverlayText(overlayText)
+      extractor.reset()
+      renderer.start(() => extractor.frameAt(engine.visualTime), getParams)
       rendererRef.current = renderer
-
-      const bpmInterval = setInterval(() => {
-        const bpm = bpmTracker.currentBpm
-        analyser.updateBpm(bpm)
-        onBpm(bpm)
-      }, 250)
 
       const ro = new ResizeObserver((entries) => {
         const entry = entries[0]
         if (entry) renderer.resize(entry.contentRect.width, entry.contentRect.height)
       })
-      ro.observe(canvas.parentElement ?? canvas)
+      ro.observe(box)
 
       return () => {
-        clearInterval(bpmInterval)
         ro.disconnect()
-        bpmTracker.stop()
         renderer.dispose()
+        rendererRef.current = null
       }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [engine])
+    }, [engine, extractor])
 
     // Sync active visualizer set — diffs inside renderer so unchanged vizs are preserved
     useEffect(() => {
       rendererRef.current?.setVisualizers(activeVizList)
     }, [activeVizList])
 
-    // Sync text overlay
     useEffect(() => {
       rendererRef.current?.setOverlayText(overlayText)
     }, [overlayText])
 
-    return <canvas ref={canvasRef} className="w-full h-full block" />
+    // Fixed 16:9 frame so the preview matches the exported video exactly
+    return (
+      <div className="w-full h-full flex items-center justify-center bg-black" style={{ containerType: 'size' }}>
+        <div ref={boxRef} style={{ width: 'min(100cqw, 100cqh * 16 / 9)', aspectRatio: '16 / 9' }}>
+          <canvas ref={canvasRef} className="w-full h-full block" />
+        </div>
+      </div>
+    )
   }
 )
