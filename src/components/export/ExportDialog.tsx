@@ -47,7 +47,7 @@ export function ExportDialog({ engine, analysis, onClose }: Props) {
     useAppStore.getState().setPlaying(false)
 
     const s = useAppStore.getState()
-    const base = { primaryColor: s.primaryColor, secondaryColor: s.secondaryColor, sensitivity: s.sensitivity }
+    const base = { primaryColor: s.primaryColor, secondaryColor: s.secondaryColor, sensitivity: s.sensitivity, gradient: s.gradient, glow: s.glow }
     const ac = new AbortController()
     abortRef.current = ac
     setPhase('rendering')
@@ -143,6 +143,7 @@ export function ExportDialog({ engine, analysis, onClose }: Props) {
             <div className="h-2 bg-zinc-800 rounded-full overflow-hidden">
               <div className="h-full bg-cyan-500 rounded-full" style={{ width: `${frac * 100}%` }} />
             </div>
+            {progress?.note && <p className="text-[11px] text-amber-400 mt-2">{progress.note}</p>}
             {progress && (
               <p className="text-[11px] text-zinc-600 mt-2 tabular-nums">
                 Frame {progress.frame.toLocaleString()} / {progress.totalFrames.toLocaleString()}

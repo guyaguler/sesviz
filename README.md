@@ -8,7 +8,14 @@ A web-based audio visualizer built for drum-cover videos, using React 19, Three.
 
 - **Drum-aware analysis** — the whole file is analysed up front: kick, snare and hi-hat hits are detected separately, plus a beat grid and BPM that follows tempo drift
 - **Drums stem input (optional)** — give it a drums-only bounce alongside the full mix; the mix is what you hear, the stem is what the visuals follow, so guitars and vocals don't trigger drum effects
-- **Multiple visualizers** — run any combination simultaneously:
+- **3D visualizers** — colorful GPU scenes, each mapped to individual drums:
+  - **Dot Terrain** — a wide field of glowing dots; every kick sends a ring rolling outward, hats sparkle
+  - **Pulse Sphere** — a furry ball of strands; spectrum by latitude (bass at the bottom), kick swells it, snares send a wave across the surface
+  - **Spiral Tunnel** — rings of dots rushing at the camera; each ring carries the energy of its moment, so kicks fly at you as bright rings
+  - **Hallway** — a corridor of mirrored spectrum bars with fading echoes; bass beside you, treble down the hall
+  - **Light Rain** — light streaks rushing past; kick surges the speed, snares light up bursts, hats add glints
+- **Glow & gradients** — bloom post-processing (adjustable, or off) and multi-color gradients (rainbow, aurora, sunset, gold, ice, fire, or your two colors)
+- **Classic visualizers** — run any combination simultaneously, with each other or with the 3D ones:
   - **Spectrum Bars** — log-frequency bars; kick lifts the lows, hats lift the highs, snare flashes
   - **Waveform** — time-domain oscilloscope of the mix; thickens on kick, flashes on snare
   - **Circular** — mirrored spectrum ring that punches and glows on each kick, inner ring flashes on snare
@@ -70,7 +77,8 @@ src/
   rendering/      # Three.js Renderer and TextOverlay
   store/          # Zustand app state
   utils/          # Color palette helpers
-  visualizers/    # SpectrumBars, Waveform, CircularViz, ParticleSystem
+  visualizers/    # Classic: SpectrumBars, Waveform, CircularViz, ParticleSystem
+                  # 3D: DotTerrain, PulseSphere, SpiralTunnel, MirrorHallway, LightRain
 ```
 
 ## License

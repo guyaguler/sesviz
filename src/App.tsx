@@ -59,7 +59,8 @@ export default function App() {
 
   const getParams = useCallback((): VisualizerParams => {
     const { primaryColor, secondaryColor, sensitivity, keyframeTracks, engine } = liveRef.current
-    return resolveParams(keyframeTracks, engine.visualTime, { primaryColor, secondaryColor, sensitivity })
+    const { gradient, glow } = useAppStore.getState()
+    return resolveParams(keyframeTracks, engine.visualTime, { primaryColor, secondaryColor, sensitivity, gradient, glow })
   }, [])
 
   const handleLoad = useCallback(async (file: File, drums: File | null) => {

@@ -1,4 +1,8 @@
 import * as THREE from 'three'
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js'
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js'
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js'
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js'
 import type { AudioFrame } from '../audio/types'
 import type { BaseVisualizer, VisualizerParams } from '../visualizers/BaseVisualizer'
 import type { VizName } from '../visualizers/index'
@@ -16,6 +20,8 @@ const BASE_BG = new THREE.Color(0x07070a)
 const CAMERA_Z = 10
 
 export class Renderer {
+  /** When true, live preview loops skip drawing (set during export). */
+  static livePaused = false
   private renderer: THREE.WebGLRenderer
   private scene: THREE.Scene
   private camera: THREE.PerspectiveCamera
@@ -26,6 +32,9 @@ export class Renderer {
   private accent = new THREE.Color()
   private shake = { x: 0, y: 0 }
   private pixelSize = { w: 1920, h: 1080 }
+  private composer: EffectComposer
+  private bloom: UnrealBloomPass
+  private glow = 0
   lastFrame: AudioFrame | null = null
 
   constructor(canvas: HTMLCanvasElement, opts: RendererOptions = {}) {
@@ -44,6 +53,14 @@ export class Renderer {
     this.camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 100)
     this.camera.position.set(0, 0, CAMERA_Z)
     this.camera.lookAt(0, 0, 0)
+
+    // Glow: scene → bloom → sRGB output. Multisampled target keeps lines smooth.
+    const target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 })
+    this.composer = new EffectComposer(this.renderer, target)
+    this.composer.addPass(new RenderPass(this.scene, this.camera))
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 1, 0.18, 0.3)
+    this.composer.addPass(this.bloom)
+    this.composer.addPass(new OutputPass())
 
     this.resize(canvas.clientWidth || canvas.width, canvas.clientHeight || canvas.height)
   }
@@ -87,17 +104,28 @@ export class Renderer {
     this.camera.position.set(this.shake.x, this.shake.y, CAMERA_Z - punch)
 
     this.accent.set(params.secondaryColor)
-    this.bg.copy(BASE_BG).lerp(this.accent, Math.min(0.07, frame.kick * 0.05 * s + frame.snare * 0.02 * s))
+    this.bg.copy(BASE_BG).lerp(this.accent, Math.min(0.02, frame.kick * 0.015 * s + frame.snare * 0.006 * s))
 
-    this.renderer.render(this.scene, this.camera)
+    this.glow = params.glow
+    this.draw()
+  }
+
+  private draw(): void {
+    if (this.glow > 0) {
+      this.bloom.strength = this.glow
+      this.composer.render()
+    } else {
+      this.renderer.render(this.scene, this.camera)
+    }
   }
 
   start(getFrame: () => AudioFrame | null, getParams: () => VisualizerParams): void {
     const loop = () => {
       this.rafId = requestAnimationFrame(loop)
+      if (Renderer.livePaused) return
       const frame = getFrame()
       if (frame) this.renderFrame(frame, getParams())
-      else this.renderer.render(this.scene, this.camera)
+      else this.draw()
     }
     loop()
   }
@@ -116,6 +144,8 @@ export class Renderer {
     this.camera.aspect = width / height
     this.camera.updateProjectionMatrix()
     const pr = this.renderer.getPixelRatio()
+    this.composer.setPixelRatio(pr)
+    this.composer.setSize(width, height)
     this.pixelSize = { w: Math.round(width * pr), h: Math.round(height * pr) }
     for (const viz of this.visualizers.values()) viz.resize?.(this.pixelSize.w, this.pixelSize.h)
   }
@@ -141,6 +171,8 @@ export class Renderer {
     for (const viz of this.visualizers.values()) viz.dispose(this.scene)
     this.visualizers.clear()
     this.textOverlay?.dispose(this.scene)
+    this.composer.dispose()
+    this.bloom.dispose()
     this.renderer.dispose()
   }
 }

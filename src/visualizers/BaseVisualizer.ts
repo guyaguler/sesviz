@@ -1,10 +1,15 @@
 import type * as THREE from 'three'
 import type { AudioFrame } from '../audio/types'
+import type { GradientName } from '../utils/colorPalettes'
 
 export interface VisualizerParams {
   primaryColor: string
   secondaryColor: string
   sensitivity: number
+  /** Multi-color gradient used by the 3D visualizers. */
+  gradient: GradientName
+  /** Bloom strength, 0 = off. */
+  glow: number
 }
 
 export abstract class BaseVisualizer {

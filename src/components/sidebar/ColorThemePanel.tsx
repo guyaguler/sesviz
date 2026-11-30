@@ -1,8 +1,8 @@
-import { PALETTES } from '../../utils/colorPalettes'
+import { GRADIENT_NAMES, PALETTES, gradientCss } from '../../utils/colorPalettes'
 import { useAppStore } from '../../store/appStore'
 
 export function ColorThemePanel() {
-  const { primaryColor, secondaryColor, setPrimaryColor, setSecondaryColor } = useAppStore()
+  const { primaryColor, secondaryColor, setPrimaryColor, setSecondaryColor, gradient, setGradient } = useAppStore()
 
   return (
     <div>
@@ -35,6 +35,19 @@ export function ColorThemePanel() {
             className="w-full h-8 rounded cursor-pointer bg-transparent border border-zinc-700"
           />
         </label>
+      </div>
+
+      <p className="text-xs text-zinc-500 mt-4 mb-2">3D gradient</p>
+      <div className="grid grid-cols-4 gap-1.5">
+        {GRADIENT_NAMES.map((g) => (
+          <button
+            key={g}
+            title={g === 'duo' ? 'Primary → secondary' : g}
+            onClick={() => setGradient(g)}
+            className={`h-6 rounded-md border-2 transition-colors ${gradient === g ? 'border-white' : 'border-transparent hover:border-zinc-500'}`}
+            style={{ background: gradientCss(g, primaryColor, secondaryColor) }}
+          />
+        ))}
       </div>
     </div>
   )

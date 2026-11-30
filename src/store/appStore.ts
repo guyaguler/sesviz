@@ -3,6 +3,7 @@ import type { VizName } from '../visualizers/index'
 import type { KeyframeTracks, TrackName } from '../keyframing/types'
 import { emptyTracks } from '../keyframing/types'
 import { colorToKeyframeValue } from '../keyframing/KeyframeInterpolator'
+import type { GradientName } from '../utils/colorPalettes'
 
 export interface Preset {
   id: string
@@ -11,6 +12,8 @@ export interface Preset {
   primaryColor: string
   secondaryColor: string
   sensitivity: number
+  gradient?: GradientName
+  glow?: number
   keyframeTracks: KeyframeTracks
 }
 
@@ -34,6 +37,8 @@ interface AppState {
   primaryColor: string
   secondaryColor: string
   sensitivity: number
+  gradient: GradientName
+  glow: number
   activeVizList: VizName[]
   overlayText: string
   keyframeTracks: KeyframeTracks
@@ -47,6 +52,8 @@ interface AppState {
   setPrimaryColor: (c: string) => void
   setSecondaryColor: (c: string) => void
   setSensitivity: (s: number) => void
+  setGradient: (g: GradientName) => void
+  setGlow: (g: number) => void
   toggleViz: (v: VizName) => void
   setOverlayText: (t: string) => void
 
@@ -90,7 +97,9 @@ export const useAppStore = create<AppState>((set) => ({
   primaryColor: '#00d4ff',
   secondaryColor: '#ff006e',
   sensitivity: 1.5,
-  activeVizList: ['circular', 'particles'],
+  gradient: 'rainbow',
+  glow: 0.9,
+  activeVizList: ['terrain'],
   overlayText: '',
   keyframeTracks: emptyTracks(),
   presets: loadPresets(),
@@ -103,6 +112,8 @@ export const useAppStore = create<AppState>((set) => ({
   setPrimaryColor: (primaryColor) => set({ primaryColor }),
   setSecondaryColor: (secondaryColor) => set({ secondaryColor }),
   setSensitivity: (sensitivity) => set({ sensitivity }),
+  setGradient: (gradient) => set({ gradient }),
+  setGlow: (glow) => set({ glow }),
 
   setOverlayText: (overlayText) => set({ overlayText }),
 
@@ -148,6 +159,8 @@ export const useAppStore = create<AppState>((set) => ({
       primaryColor: s.primaryColor,
       secondaryColor: s.secondaryColor,
       sensitivity: s.sensitivity,
+      gradient: s.gradient,
+      glow: s.glow,
       keyframeTracks: s.keyframeTracks,
     }
     const presets = [...s.presets, preset]
@@ -163,6 +176,8 @@ export const useAppStore = create<AppState>((set) => ({
       primaryColor: preset.primaryColor,
       secondaryColor: preset.secondaryColor,
       sensitivity: preset.sensitivity,
+      gradient: preset.gradient ?? s.gradient,
+      glow: preset.glow ?? s.glow,
       keyframeTracks: preset.keyframeTracks,
     }
   }),

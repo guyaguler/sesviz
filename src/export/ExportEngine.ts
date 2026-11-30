@@ -40,6 +40,8 @@ export interface ExportProgress {
   totalFrames: number
   /** Seconds of video rendered per wall-clock second. */
   speed: number
+  /** Set when the export had to restart, e.g. on the software encoder. */
+  note?: string
 }
 
 // setTimeout is throttled to ≥1 s in background tabs; a MessageChannel hop is not
@@ -77,6 +79,31 @@ export async function renderVideo(
   onProgress: (p: ExportProgress) => void,
   signal: AbortSignal,
 ): Promise<Blob> {
+  // The live preview keeps the GPU busy; pause it while exporting
+  Renderer.livePaused = true
+  try {
+    try {
+      return await renderOnce(job, opts, onProgress, signal, 'no-preference')
+    } catch (err) {
+      if (signal.aborted) throw err
+      // Hardware H.264 encoders occasionally fail mid-stream; the software one is
+      // slower but dependable, so retry once with it.
+      console.warn('Hardware encode failed, retrying with software encoder:', err)
+      const note = 'Retrying with the software encoder'
+      return await renderOnce(job, opts, (p) => onProgress({ ...p, note }), signal, 'prefer-software')
+    }
+  } finally {
+    Renderer.livePaused = false
+  }
+}
+
+async function renderOnce(
+  job: ExportJob,
+  opts: ExportOptions,
+  onProgress: (p: ExportProgress) => void,
+  signal: AbortSignal,
+  hardwareAcceleration: 'no-preference' | 'prefer-software',
+): Promise<Blob> {
   const size = RESOLUTIONS[opts.resolution]
   const canvas = document.createElement('canvas')
   canvas.width = size.width
@@ -105,6 +132,7 @@ export async function renderVideo(
     codec: 'avc',
     bitrate: videoBitrate(size, opts.fps),
     keyFrameInterval: 2,
+    hardwareAcceleration,
   })
   output.addVideoTrack(video, { frameRate: opts.fps })
   let audio: AudioBufferSource | null = null

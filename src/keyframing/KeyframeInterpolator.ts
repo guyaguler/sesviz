@@ -61,6 +61,7 @@ export function resolveParams(
   ) return base
 
   return {
+    ...base,
     primaryColor:   resolveTrack(tracks.primaryColor,   time, true,  base.primaryColor)   as string,
     secondaryColor: resolveTrack(tracks.secondaryColor, time, true,  base.secondaryColor) as string,
     sensitivity:    resolveTrack(tracks.sensitivity,    time, false, base.sensitivity)    as number,
